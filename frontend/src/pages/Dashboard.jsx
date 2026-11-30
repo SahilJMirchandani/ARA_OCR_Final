@@ -36,8 +36,9 @@ const Dashboard = () => {
 
   const totalCandidates = candidates.length;
   const totalDocuments = documents.length;
-  const verifiedDocs = documents.filter((d) => Boolean(d.document_type)).length;
-  const pendingDocs = totalDocuments - verifiedDocs;
+  const verifiedDocs = documents.filter((d) => d.status === 'CLASSIFIED').length;
+  const reviewRequiredDocs = documents.filter((d) => ['NEEDS_REVIEW', 'UNKNOWN', 'ERROR'].includes(d.status)).length;
+  const pendingDocs = totalDocuments - verifiedDocs - reviewRequiredDocs;
   const classBreakdown = {
     'Caste Validity Certificate': documents.filter((d) => d.document_type === 'CASTE_VALIDITY_CERTIFICATE').length,
     'Caste Certificate': documents.filter((d) => d.document_type === 'CASTE_CERTIFICATE').length,
@@ -64,7 +65,7 @@ const Dashboard = () => {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <Metric title="Enrolled Students" value={loading ? '...' : totalCandidates} note="Live candidate registry" icon={<Users size={24} />} />
         <Metric title="Vault Documents" value={loading ? '...' : totalDocuments} note="Temporary free-tier storage" icon={<FileText size={24} />} />
-        <Metric title="Scrutinized Documents" value={loading ? '...' : verifiedDocs} note={pendingDocs + ' pending scrutiny'} icon={<CheckCircle2 size={24} />} />
+        <Metric title="Officer Review Queue" value={loading ? '...' : reviewRequiredDocs} note={verifiedDocs + ' approved; ' + pendingDocs + ' not yet processed'} icon={<CheckCircle2 size={24} />} />
         <Metric title="Classification Mode" value={modelInfo?.classifier_mode === 'trained_layoutlm' ? 'LayoutLMv3' : 'CPU fallback'} note="Tesseract OCR + text rules; officer review required" icon={<Award size={24} />} />
       </div>
 
