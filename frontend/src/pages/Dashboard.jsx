@@ -62,10 +62,10 @@ const Dashboard = () => {
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Metric title="Enrolled Students" value={loading ? '...' : totalCandidates} note="27 Centralized Admissions" icon={<Users size={24} />} />
-        <Metric title="Vault Documents" value={loading ? '...' : totalDocuments} note="data/originals/ storage" icon={<FileText size={24} />} />
-        <Metric title="Scrutinized & Verified" value={loading ? '...' : verifiedDocs} note={pendingDocs + ' pending scrutiny'} icon={<CheckCircle2 size={24} />} />
-        <Metric title="AI Scrutiny Accuracy" value={modelInfo?.accuracy ? String(modelInfo.accuracy) + '%' : '88.27%'} note={modelInfo?.best_run_id ? 'Winning Run ' + modelInfo.best_run_id + ' Model' : 'Winning Run 4 Model'} icon={<Award size={24} />} />
+        <Metric title="Enrolled Students" value={loading ? '...' : totalCandidates} note="Live candidate registry" icon={<Users size={24} />} />
+        <Metric title="Vault Documents" value={loading ? '...' : totalDocuments} note="Temporary free-tier storage" icon={<FileText size={24} />} />
+        <Metric title="Scrutinized Documents" value={loading ? '...' : verifiedDocs} note={pendingDocs + ' pending scrutiny'} icon={<CheckCircle2 size={24} />} />
+        <Metric title="Classification Mode" value={modelInfo?.classifier_mode === 'trained_layoutlm' ? 'LayoutLMv3' : 'CPU fallback'} note="Tesseract OCR + text rules; officer review required" icon={<Award size={24} />} />
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
