@@ -73,6 +73,7 @@ async def on_startup():
 
 @app.get("/api/health", tags=["Health"])
 def health_check():
+    import shutil
     import time
     from sqlalchemy import text
 
@@ -80,21 +81,39 @@ def health_check():
     latency_ms = None
     start_t = time.time()
     try:
-        db = SessionLocal()
-        db.execute(text("SELECT 1"))
-        db.close()
+        with SessionLocal() as db:
+            db.execute(text("SELECT 1"))
         db_status = "connected"
         latency_ms = round((time.time() - start_t) * 1000, 1)
     except Exception as exc:
         logger.warning("health_db_check_failed", error=str(exc))
 
+    tesseract_path = shutil.which("tesseract")
+    ocr_languages = []
+    ocr_status = "unavailable"
+    if tesseract_path:
+        try:
+            import pytesseract
+            ocr_languages = sorted(set(pytesseract.get_languages(config="")))
+            required_languages = {"eng", "mar"}
+            ocr_status = "ready" if required_languages.issubset(set(ocr_languages)) else "partial"
+        except Exception as exc:
+            logger.warning("health_tesseract_check_failed", error=str(exc))
+
     return {
-        "status": "ok" if db_status == "connected" else "degraded",
+        "status": "ok" if db_status == "connected" and ocr_status == "ready" else "degraded",
         "database": db_status,
         "database_type": "SQLite" if RESOLVED_DATABASE_URL.startswith("sqlite") else "PostgreSQL",
+        "database_persistent": False if RESOLVED_DATABASE_URL.startswith("sqlite") else True,
+        "ocr_engine": "Tesseract CPU",
+        "ocr_status": ocr_status,
+        "ocr_languages": ocr_languages,
+        "classifier_mode": "cpu_rule_based",
+        "trained_layoutlm_weights_available": False,
         "latency_ms": latency_ms,
         "version": settings.PIPELINE_VERSION,
     }
+
 
 
 @app.get("/api/model-info", tags=["Model"])
