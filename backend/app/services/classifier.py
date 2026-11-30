@@ -171,6 +171,68 @@ class LayoutXLMClassifier:
             logger.error("multimodal_classifier_init_error", error=str(e))
             self.model_loaded = False
 
+    @staticmethod
+    def _predict_rule_based(ocr_tokens: list[Any]) -> ClassificationOutput:
+        """Evidence-first CPU fallback. This is not a trained ML prediction."""
+        words = [str(getattr(token, "text", token) or "").strip() for token in (ocr_tokens or [])]
+        text = " ".join(word for word in words if word).lower()
+        classes = DOCUMENT_CLASSES
+        if not text.strip():
+            probabilities = {name: 0.0 for name in classes}
+            return ClassificationOutput(
+                predicted_class="UNKNOWN_OUT_OF_SCOPE", confidence=0.0,
+                all_probabilities=probabilities, raw_confidence=0.0,
+                raw_probabilities=probabilities.copy(),
+                rule_applied="CPU_RULE_BASED_INSUFFICIENT_OCR_TEXT",
+                confidence_label="Needs manual review (no OCR text detected)",
+            )
+
+        receipt_markers = ("receipt", "acknowledgement", "acknowledgment", "पावती", "पोचपावती", "अर्ज पावती")
+        committee_markers = ("scrutiny committee", "district caste", "caste validity", "caste certificate verification", "पडताळणी समिती", "जात प्रमाणपत्र पडताळणी")
+        cvc_markers = ("certificate of validity", "validity certificate", "जात वैधता प्रमाणपत्र", "जात वैधता", "form 15", "form-15", "claim is held valid", "claim is valid")
+        out_markers = ("non creamy layer", "non-creamy layer", "ncl certificate", "income certificate", "domicile certificate", "nationality certificate", "aadhaar card", "aadhar card", "pan card", "marksheet", "mark sheet", "statement of marks", "admission form", "cap round", "cap allotment", "hall ticket", "fee receipt")
+        proforma_markers = ("proforma-o", "proforma -o", "proforma o", "प्रपत्र-ओ", "प्रपत्र ओ", "minority community student", "self declaration for minority")
+        lc_markers = ("leaving certificate", "school leaving", "college leaving", "transfer certificate", "name of the pupil", "general register", "शाळा सोडल्याचा दाखला", "महाविद्यालय सोडल्याचा दाखला", "विद्यार्थ्याचे नाव")
+        caste_cert_markers = ("caste certificate", "जातीचा दाखला", "जातीचे प्रमाणपत्र", "form 6", "form-6", "form 7", "form-7", "form 8", "form-8")
+
+        predicted = "UNKNOWN_OUT_OF_SCOPE"
+        rule = "CPU_RULE_BASED_NO_CLEAR_DOCUMENT_MARKERS"
+        confidence = 0.35
+        cues = 0
+        if any(marker in text for marker in cvc_markers) or ("district caste certificate scrutiny committee" in text and not any(marker in text for marker in receipt_markers)):
+            predicted, rule = "CASTE_VALIDITY_CERTIFICATE", "CPU_RULE_BASED_CVC_MARKERS"
+            cues = sum(marker in text for marker in cvc_markers) + int("district caste certificate scrutiny committee" in text)
+            confidence = min(0.88, 0.70 + 0.06 * max(0, cues - 1))
+        elif any(marker in text for marker in receipt_markers) and any(marker in text for marker in committee_markers) and "certificate of validity" not in text:
+            predicted, rule = "CASTE_VALIDITY_RECEIPT", "CPU_RULE_BASED_CVR_MARKERS"
+            cues = sum(marker in text for marker in receipt_markers) + sum(marker in text for marker in committee_markers)
+            confidence = min(0.86, 0.70 + 0.04 * max(0, cues - 2))
+        elif any(marker in text for marker in caste_cert_markers) and not any(marker in text for marker in out_markers):
+            predicted, rule = "CASTE_CERTIFICATE", "CPU_RULE_BASED_CASTE_CERTIFICATE_MARKERS"
+            cues = sum(marker in text for marker in caste_cert_markers)
+            confidence = min(0.84, 0.70 + 0.05 * max(0, cues - 1))
+        elif any(marker in text for marker in proforma_markers) and not any(marker in text for marker in out_markers):
+            predicted, rule = "PROFORMA_O", "CPU_RULE_BASED_PROFORMA_O_MARKERS"
+            cues = sum(marker in text for marker in proforma_markers)
+            confidence = min(0.86, 0.72 + 0.05 * max(0, cues - 1))
+        elif any(marker in text for marker in lc_markers) and not any(marker in text for marker in out_markers):
+            predicted, rule = "LEAVING_CERTIFICATE", "CPU_RULE_BASED_LEAVING_CERTIFICATE_MARKERS"
+            cues = sum(marker in text for marker in lc_markers)
+            confidence = min(0.84, 0.68 + 0.04 * max(0, cues - 1))
+        elif any(marker in text for marker in out_markers):
+            predicted, rule = "UNKNOWN_OUT_OF_SCOPE", "CPU_RULE_BASED_OUT_OF_SCOPE_MARKERS"
+            confidence = 0.72
+
+        remainder = (1.0 - confidence) / max(1, len(classes) - 1)
+        probabilities = {name: (confidence if name == predicted else remainder) for name in classes}
+        label = f"{confidence * 100:.0f}% (CPU text rules; not trained LayoutLM confidence)"
+        return ClassificationOutput(
+            predicted_class=predicted, confidence=confidence,
+            all_probabilities=probabilities, raw_confidence=confidence,
+            raw_probabilities=probabilities.copy(), rule_applied=rule,
+            confidence_label=label,
+        )
+
     def predict(
         self,
         image_path: str,
@@ -187,12 +249,8 @@ class LayoutXLMClassifier:
             ClassificationOutput with predicted class, confidence, and all probabilities.
         """
         if not self.model_loaded:
-            logger.error("classifier_not_loaded")
-            return ClassificationOutput(
-                predicted_class="UNKNOWN_OUT_OF_SCOPE",
-                confidence=0.0,
-                all_probabilities={c: 0.0 for c in self.CLASSES},
-            )
+            logger.warning("trained_layout_model_unavailable_using_cpu_rules")
+            return self._predict_rule_based(ocr_tokens)
 
         try:
             import torch
