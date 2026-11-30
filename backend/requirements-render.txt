@@ -1,0 +1,19 @@
+# Lightweight CPU profile for Render Free.
+# Heavy PaddleOCR / EasyOCR / PyTorch / Transformers packages are intentionally
+# excluded because a free web instance does not have sufficient resources for
+# reliable model inference. Text-based PDF processing, metadata APIs and Phase 2
+# validation / CSV exports remain available.
+fastapi==0.115.0
+uvicorn[standard]==0.30.6
+python-multipart==0.0.9
+sqlalchemy==2.0.35
+psycopg2-binary==2.9.9
+pydantic==2.9.1
+pydantic-settings==2.5.2
+python-dotenv==1.0.1
+PyMuPDF>=1.24.0
+Pillow>=10.2.0
+opencv-python-headless>=4.9.0
+numpy>=1.26.0
+structlog>=24.4.0
+aiofiles>=24.1.0
