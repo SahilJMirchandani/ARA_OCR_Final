@@ -17,3 +17,4 @@ opencv-python-headless>=4.9.0
 numpy>=1.26.0
 structlog>=24.4.0
 aiofiles>=24.1.0
+pytesseract>=0.3.10
