@@ -184,6 +184,9 @@ def run_classification_pipeline(
         cpu_fallback = bool(class_output.rule_applied and class_output.rule_applied.startswith("CPU_RULE_BASED"))
         evidence["classification_mode"] = "cpu_rule_based" if cpu_fallback else "trained_layout_model"
         evidence["trained_layout_weights_available"] = not cpu_fallback
+        evidence["manual_review_required"] = cpu_fallback
+        if cpu_fallback:
+            evidence["summary"] = (evidence.get("summary", "") + " CPU rule-based result: officer verification is required.").strip()
         effective_model_version = "cpu_rule_based_text_v1" if cpu_fallback else settings.CLASSIFIER_MODEL_VERSION
         stages.append(_stage("evidence_generation", "COMPLETED"))
 
@@ -213,7 +216,9 @@ def run_classification_pipeline(
         db.add(classification_record)
 
         # Update document status and type
-        if class_output.predicted_class == "UNKNOWN_OUT_OF_SCOPE":
+        if cpu_fallback:
+            document.status = "NEEDS_REVIEW"
+        elif class_output.predicted_class == "UNKNOWN_OUT_OF_SCOPE":
             document.status = "UNKNOWN"
         else:
             document.status = "CLASSIFIED"
@@ -405,16 +410,15 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> DashboardStats:
 def get_documents_for_review(
     db: Session = Depends(get_db),
 ) -> list[Document]:
-    """Return documents needing human review (errors, unknown, low-confidence)."""
-
+    """Return errors, unknowns, CPU fallback results and low-confidence documents."""
     error_docs = db.query(Document).filter(Document.status == "ERROR").all()
-    unknown_docs = (
-        db.query(Document)
-        .filter(Document.document_type == "UNKNOWN_OUT_OF_SCOPE")
-        .all()
-    )
+    unknown_docs = db.query(Document).filter(
+        Document.document_type == "UNKNOWN_OUT_OF_SCOPE"
+    ).all()
+    needs_review_docs = db.query(Document).filter(
+        Document.status == "NEEDS_REVIEW"
+    ).all()
 
-    # Low-confidence classified documents
     low_conf_docs = []
     try:
         low_conf_docs = (
@@ -429,12 +433,10 @@ def get_documents_for_review(
     except Exception:
         pass
 
-    # Deduplicate by document_id
     seen = set()
     result = []
-    for doc in error_docs + unknown_docs + low_conf_docs:
+    for doc in error_docs + unknown_docs + needs_review_docs + low_conf_docs:
         if doc.document_id not in seen:
             seen.add(doc.document_id)
             result.append(doc)
-
     return result
