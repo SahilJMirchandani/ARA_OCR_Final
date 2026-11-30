@@ -1,344 +1,365 @@
-"""
-ARA OCR — Key Field Extractor
-Extracts domain-specific structured fields from OCR tokens and document text:
-- CVC: Certificate No (VC No), Decision/Bearing No, Dated, Validity Status, Caste, District
-- CVR: Application No, Receipt No, Received Date, Committee
-- Caste Certificate: Certificate No, Issue Date, Authority, Caste
-- Leaving Certificate: Serial No, G.R. No, DOB, Mother Tongue, Caste/Religion
-- Proforma-O: Minority Type, Community Claim, Date
-"""
+"""Zero-hallucination extraction for Maharashtra admission documents.
 
+Only values supported by OCR text or spatial tokens are returned. Missing
+mandatory values are reported rather than filled with sample or dummy values.
+"""
+from __future__ import annotations
+
+import logging
 import re
 from typing import Any, Dict, List, Optional
-import structlog
 
-logger = structlog.get_logger(__name__)
+logger = logging.getLogger(__name__)
 
-MAHARASHTRA_DISTRICTS = [
-    "MUMBAI", "MUMBAI SUBURBAN", "THANE", "PALGHAR", "RAIGAD", "RATNAGIRI", "SINDHUDURG",
-    "PUNE", "SATARA", "SANGLI", "SOLAPUR", "KOLHAPUR", "NASHIK", "DHULE", "JALGAON",
-    "AHMEDNAGAR", "NANDURBAR", "AURANGABAD", "CHHATRAPATI SAMBHAJINAGAR", "JALNA",
-    "PARBHANI", "BEED", "NANDED", "OSMANABAD", "DHARASHIV", "LATUR", "HINGOLI",
-    "AMRAVATI", "BULDHANA", "AKOLA", "WASHIM", "YAVATMAL", "NAGPUR", "WARDHA",
-    "BHANDARA", "GONDIA", "CHANDRAPUR", "GADCHIROLI"
+DISTRICTS = [
+    "MUMBAI SUBURBAN", "CHHATRAPATI SAMBHAJINAGAR", "AHMEDNAGAR",
+    "MUMBAI", "THANE", "PALGHAR", "RAIGAD", "RATNAGIRI", "SINDHUDURG",
+    "PUNE", "SATARA", "SANGLI", "SOLAPUR", "KOLHAPUR", "NASHIK", "DHULE",
+    "JALGAON", "NANDURBAR", "AURANGABAD", "JALNA", "PARBHANI", "BEED",
+    "NANDED", "OSMANABAD", "DHARASHIV", "LATUR", "HINGOLI", "AMRAVATI",
+    "BULDHANA", "AKOLA", "WASHIM", "YAVATMAL", "NAGPUR", "WARDHA",
+    "BHANDARA", "GONDIA", "CHANDRAPUR", "GADCHIROLI",
 ]
-
-COMMON_CASTES = [
-    "MARATHA", "KUNBI", "MARATHA KUNBI", "KUNBI MARATHA", "OBC", "SC", "ST",
-    "VJNT", "NT-A", "NT-B", "NT-C", "NT-D", "SBC", "SEBC", "EWS",
-    "BHANDARI", "MALI", "SONAR", "VANI", "AGRI", "KOLI", "TELI", "LEVA PATIL",
-    "DHANGAR", "VANJARI", "CHAMBHAR", "MAHAR", "MANG", "NAVI", "KASAR", "SUTHAR"
-]
-
-MINORITY_COMMUNITIES = [
-    "SINDHI", "GUJARATI", "HINDI", "PUNJABI", "KANNADA", "URDU", "TAMIL", "TELUGU", "MALAYALAM",
-    "MUSLIM", "CHRISTIAN", "JAIN", "BUDDHIST", "SIKH", "PARSI"
-]
-
-MARATHI_DISTRICTS_MAP = {
+MARATHI_DISTRICTS = {
     "मुंबई": "Mumbai", "ठाणे": "Thane", "पालघर": "Palghar", "रायगड": "Raigad",
     "रत्नागिरी": "Ratnagiri", "सिंधुदुर्ग": "Sindhudurg", "पुणे": "Pune",
-    "सातारा": "Satara", "सांगली": "Sangli", "सोलापूर": "Solapur", "कोल्हापूर": "Kolhapur",
-    "नाशिक": "Nashik", "धुळे": "Dhule", "जळगाव": "Jalgaon", "अहमदनगर": "Ahmednagar",
-    "नंदुरबार": "Nandurbar", "औरंगाबाद": "Aurangabad", "संभाजीनगर": "Chhatrapati Sambhajinagar",
-    "छत्रपती संभाजीनगर": "Chhatrapati Sambhajinagar", "जालना": "Jalna", "परभणी": "Parbhani",
-    "बीड": "Beed", "नांदेड": "Nanded", "उस्मानाबाद": "Osmanabad", "धाराशिव": "Dharashiv",
-    "लातूर": "Latur", "हिंगोली": "Hingoli", "अमरावती": "Amravati", "बुलढाणा": "Buldhana",
-    "अकोला": "Akola", "वाशिम": "Washim", "यवतमाळ": "Yavatmal", "नागपूर": "Nagpur",
-    "वर्धा": "Wardha", "भंडारा": "Bhandara", "गोंदिया": "Gondia", "चंद्रपूर": "Chandrapur",
-    "गडचिरोली": "Gadchiroli"
+    "सातारा": "Satara", "सांगली": "Sangli", "सोलापूर": "Solapur",
+    "कोल्हापूर": "Kolhapur", "नाशिक": "Nashik", "धुळे": "Dhule",
+    "जळगाव": "Jalgaon", "अहमदनगर": "Ahmednagar", "नंदुरबार": "Nandurbar",
+    "औरंगाबाद": "Aurangabad", "संभाजीनगर": "Chhatrapati Sambhajinagar",
+    "छत्रपती संभाजीनगर": "Chhatrapati Sambhajinagar", "जालना": "Jalna",
+    "परभणी": "Parbhani", "बीड": "Beed", "नांदेड": "Nanded",
+    "उस्मानाबाद": "Osmanabad", "धाराशिव": "Dharashiv", "लातूर": "Latur",
+    "हिंगोली": "Hingoli", "अमरावती": "Amravati", "बुलढाणा": "Buldhana",
+    "अकोला": "Akola", "वाशिम": "Washim", "यवतमाळ": "Yavatmal",
+    "नागपूर": "Nagpur", "वर्धा": "Wardha", "भंडारा": "Bhandara",
+    "गोंदिया": "Gondia", "चंद्रपूर": "Chandrapur", "गडचिरोली": "Gadchiroli",
 }
-
-MARATHI_CASTES_MAP = {
+CASTES = [
+    "MARATHA KUNBI", "KUNBI MARATHA", "LEVA PATIL", "MARATHA", "KUNBI",
+    "BHANDARI", "DHANGAR", "VANJARI", "CHAMBHAR", "MAHAR", "MANG", "MALI",
+    "SONAR", "AGRI", "KOLI", "TELI", "VANI", "SUTHAR", "NAVI", "KASAR",
+    "LOHAR", "KUMBHAR", "OBC", "SC", "ST", "VJNT", "NT-A", "NT-B", "NT-C",
+    "NT-D", "SBC", "SEBC", "EWS",
+]
+MARATHI_CASTES = {
     "मराठा कुणबी": "MARATHA KUNBI", "कुणबी मराठा": "KUNBI MARATHA",
     "मराठा": "MARATHA", "कुणबी": "KUNBI", "माळी": "MALI", "तेली": "TELI",
-    "सोनार": "SONAR", "धनगर": "DHANGAR", "चांभार": "CHAMBHAR", "चंभार": "CHAMBHAR",
-    "महार": "MAHAR", "मांग": "MANG", "आग्री": "AGRI", "आगरी": "AGRI",
-    "कोळी": "KOLI", "वंजारी": "VANJARI", "लेवा पाटील": "LEVA PATIL",
-    "वाणी": "VANI", "भंडारी": "BHANDARI", "सुतार": "SUTHAR", "कासार": "KASAR",
-    "न्हावी": "NAVI", "लोहार": "LOHAR", "कुंभार": "KUMBHAR",
-    "अनुसूचित जाती": "SC", "अनुसूचित जमाती": "ST",
+    "सोनार": "SONAR", "धनगर": "DHANGAR", "चांभार": "CHAMBHAR", "महार": "MAHAR",
+    "मांग": "MANG", "आगरी": "AGRI", "कोळी": "KOLI", "वंजारी": "VANJARI",
+    "लेवा पाटील": "LEVA PATIL", "वाणी": "VANI", "भंडारी": "BHANDARI",
+    "सुतार": "SUTHAR", "कासार": "KASAR", "न्हावी": "NAVI", "लोहार": "LOHAR",
+    "कुंभार": "KUMBHAR", "अनुसूचित जाती": "SC", "अनुसूचित जमाती": "ST",
     "इतर मागास वर्ग": "OBC", "विशेष मागास प्रवर्ग": "SBC",
-    "विमुक्त जाती": "VJNT", "भटक्या जमाती": "NT"
+    "विमुक्त जाती": "VJNT", "भटक्या जमाती": "NT",
 }
+MINORITY_COMMUNITIES = [
+    "MALAYALAM", "GUJARATI", "KANNADA", "PUNJABI", "BUDDHIST", "CHRISTIAN",
+    "MUSLIM", "SINDHI", "HINDI", "URDU", "TAMIL", "TELUGU", "JAIN", "SIKH", "PARSI",
+]
+REQUIRED_FIELDS = {
+    "CASTE_VALIDITY_CERTIFICATE": ["certificate_no", "decision_no", "issued_date", "validity_decision", "district"],
+    "CASTE_VALIDITY_RECEIPT": ["application_no", "receipt_no", "received_date", "district"],
+    "CASTE_CERTIFICATE": ["certificate_no", "issued_date", "issuing_authority", "caste_claim"],
+    "LEAVING_CERTIFICATE": ["serial_no", "gr_no", "dob", "religion"],
+    "PROFORMA_O": ["minority_type", "community_mother_tongue", "candidate_name", "declaration_date", "domicile_declared"],
+}
+DATE = r"\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}"
+
 
 class FieldExtractor:
+    @staticmethod
+    def _reconstruct_lines(tokens: Optional[List[Any]]) -> str:
+        """Rebuild text lines from OCR tokens using page and bounding-box positions."""
+        rows = []
+        for token in tokens or []:
+            value = str(getattr(token, "text", "") or "").strip()
+            if not value:
+                continue
+            try:
+                page = int(getattr(token, "page_number", 1) or 1)
+                x = float(getattr(token, "x1", 0) or 0)
+                y = float(getattr(token, "y1", 0) or 0)
+            except (TypeError, ValueError):
+                page, x, y = 1, 0.0, 0.0
+            rows.append((page, y, x, value))
+        rows.sort(key=lambda item: (item[0], item[1], item[2]))
+        pages: Dict[int, List[List[tuple[float, float, str]]]] = {}
+        for page, y, x, value in rows:
+            lines = pages.setdefault(page, [])
+            if not lines or abs(lines[-1][0][0] - y) > 10:
+                lines.append([(y, x, value)])
+            else:
+                lines[-1].append((y, x, value))
+        output = []
+        for page in sorted(pages):
+            for line in pages[page]:
+                line.sort(key=lambda item: item[1])
+                output.append(" ".join(part[2] for part in line))
+        return "\n".join(output)
+
+    @staticmethod
+    def _filename_details(filename: str):
+        if not filename:
+            return None, None
+        stem = filename.rsplit(".", 1)[0]
+        parts = stem.split("_")
+        if len(parts) >= 3 and re.fullmatch(r"EN\w+", parts[0], re.I):
+            suffixes = {"CVC", "CVR", "LC", "CC", "CASTE", "CERT", "PROFORMA-O", "PROFORMAO"}
+            stop = len(parts) - 1 if parts[-1].upper() in suffixes else len(parts)
+            return parts[0].strip(), " ".join(parts[1:stop]).strip() or None
+        if len(parts) == 2 and re.fullmatch(r"EN\w+", parts[0], re.I):
+            return parts[0].strip(), parts[1].strip()
+        return None, None
+
+    @staticmethod
+    def _date(text: str, labels: str) -> Optional[str]:
+        match = re.search(labels + r"\s*[:：\-]?\s*(" + DATE + r")", text, re.I)
+        return match.group(1).strip() if match else None
+
+    @staticmethod
+    def _district(text: str, upper: str) -> Optional[str]:
+        for value in sorted(DISTRICTS, key=len, reverse=True):
+            if value in upper:
+                return value.title()
+        for marathi, english in sorted(MARATHI_DISTRICTS.items(), key=lambda item: len(item[0]), reverse=True):
+            if marathi in text:
+                return english
+        return None
+
+    @staticmethod
+    def _caste(text: str, upper: str) -> Optional[str]:
+        for value in sorted(CASTES, key=len, reverse=True):
+            if re.search(r"\b" + re.escape(value) + r"\b", upper):
+                return value
+        for marathi, english in sorted(MARATHI_CASTES.items(), key=lambda item: len(item[0]), reverse=True):
+            if marathi in text:
+                return english
+        # Only accept an unlisted caste when it is explicitly labelled.
+        match = re.search(r"(?:Caste(?:\s+and\s+Sub-Caste)?|जात|जात व पोटजात)\s*[:：\-]\s*([^\n;]{2,70})", text, re.I)
+        return match.group(1).strip(" :-") if match else None
+
     @staticmethod
     def extract_fields(
         predicted_class: str,
         full_text: str,
         ocr_tokens: Optional[List[Any]] = None,
-        filename: str = ""
+        filename: str = "",
     ) -> Dict[str, Any]:
-        extracted: Dict[str, Any] = {
+        text = (full_text or "").strip()
+        if not text and ocr_tokens:
+            text = FieldExtractor._reconstruct_lines(ocr_tokens)
+        text = "\n".join(line.strip() for line in text.splitlines() if line.strip())
+        upper = text.upper()
+        enrollment, name = FieldExtractor._filename_details(filename)
+        fields: Dict[str, Any] = {
             "predicted_class": predicted_class,
-            "extracted_at_step": "post_ocr_field_extractor"
+            "extracted_at_step": "post_ocr_field_extractor",
         }
-
-        text = full_text or ""
-        clean_text = " ".join(text.split())
-        upper_text = clean_text.upper()
-
-        # Extract Candidate Name & EN from filename if formatted like {EN}_{NAME}_{TAG}.pdf
-        fn_en, fn_name = FieldExtractor._parse_filename(filename)
-        if fn_en:
-            extracted["enrollment_number"] = fn_en
-        if fn_name:
-            extracted["candidate_name"] = fn_name
+        if enrollment:
+            fields["enrollment_number"] = enrollment
+        if name:
+            fields["candidate_name"] = name
 
         if predicted_class == "CASTE_VALIDITY_CERTIFICATE":
-            extracted.update(FieldExtractor._extract_cvc(clean_text, upper_text))
+            fields.update(FieldExtractor._cvc(text, upper))
         elif predicted_class == "CASTE_VALIDITY_RECEIPT":
-            extracted.update(FieldExtractor._extract_cvr(clean_text, upper_text))
+            fields.update(FieldExtractor._cvr(text, upper))
         elif predicted_class == "CASTE_CERTIFICATE":
-            extracted.update(FieldExtractor._extract_caste_cert(clean_text, upper_text))
+            fields.update(FieldExtractor._caste_certificate(text, upper))
         elif predicted_class == "LEAVING_CERTIFICATE":
-            extracted.update(FieldExtractor._extract_lc(clean_text, upper_text))
+            fields.update(FieldExtractor._leaving(text, upper))
         elif predicted_class == "PROFORMA_O":
-            extracted.update(FieldExtractor._extract_proforma_o(clean_text, upper_text))
+            fields.update(FieldExtractor._proforma_o(text, upper))
         elif predicted_class == "UNKNOWN_OUT_OF_SCOPE":
-            extracted.update(FieldExtractor._extract_ncl(clean_text, upper_text))
+            fields.update(FieldExtractor._ncl(text, upper))
 
-        return extracted
-
-    @staticmethod
-    def _parse_filename(filename: str):
-        if not filename:
-            return None, None
-        stem = filename.rsplit(".", 1)[0]
-        parts = stem.split("_")
-        if len(parts) >= 3:
-            en = parts[0].strip()
-            name = " ".join(parts[1:-1]).strip()
-            return en, name
-        elif len(parts) == 2:
-            return parts[0].strip(), parts[1].strip()
-        return None, None
+        required = REQUIRED_FIELDS.get(predicted_class, [])
+        missing = [key for key in required if fields.get(key) in (None, "", [])]
+        fields["missing_mandatory_fields"] = missing
+        fields["has_missing_fields"] = bool(missing)
+        fields["extraction_completeness"] = round((len(required) - len(missing)) / len(required), 2) if required else 1.0
+        return fields
 
     @staticmethod
-    def _extract_cvc(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
+    def _cvc(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        patterns = [
+            ("certificate_no", r"(?:VC\s*No\.?|Certificate\s*No\.?|Validity\s*Certificate\s*No\.?|प्रमाणपत्र\s*(?:क्रमांक|क्र))\s*[:：\-]?\s*([A-Z0-9][A-Z0-9./\-_]{4,})"),
+            ("decision_no", r"(?:Committee\s*Decision\s*No\.?|Decision\s*No\.?|Bearing\s*No\.?|निर्णय\s*(?:क्रमांक|क्र))\s*[:：\-]?\s*([A-Z0-9][A-Z0-9./\-_]{4,})"),
+        ]
+        for key, pattern in patterns:
+            match = re.search(pattern, text, re.I)
+            if match:
+                out[key] = match.group(1).strip()
+        if "certificate_no" in out:
+            out["vc_no"] = out["certificate_no"]
+        if "decision_no" in out:
+            out["bearing_no"] = out["decision_no"]
+        date = FieldExtractor._date(text, r"(?:Committee\s*Decision\s*Date|Date|Dated|Issued\s+on|दिनांक|दि\.?)")
+        if date:
+            out["issued_date"] = date
+            out["dated"] = date
+        if any(w in upper for w in ("INVALID", "REJECTED", "NOT VALID", "अवैध", "अपात्र", "अमान्य")):
+            out["validity_decision"] = "INVALID"
+        elif any(w in upper for w in ("CONDITIONAL", "PROVISIONAL", "सशर्त")):
+            out["validity_decision"] = "CONDITIONAL"
+        elif any(w in upper for w in ("VALID", "VALIDATED", "APPROVED", "वैध", "पात्र", "मान्य")):
+            out["validity_decision"] = "VALID"
+        district = FieldExtractor._district(text, upper)
+        if district:
+            out["district"] = district
+            out["committee"] = f"District Caste Certificate Scrutiny Committee, {district}"
+        caste = FieldExtractor._caste(text, upper)
+        if caste:
+            out["caste_claim"] = caste
+        category = re.search(r"\b(SC|ST|OBC|VJNT|SBC|SEBC|EWS|NT-[A-D])\b", upper)
+        if category:
+            out["category"] = category.group(1)
+        name = re.search(r"(?:application\s+of\s+(?:Shri|Smt|Kumari|Mr|Ms)?\.?\s*)([A-Za-z .'-]{4,50}?)(?:\s+dated|\s+was\b)", text, re.I)
+        if name and len(name.group(1).split()) >= 2:
+            out["candidate_name"] = name.group(1).strip().upper()
+        return out
 
-        # 1. VC / Certificate Number
-        vc_match = re.search(r"(?:VC\s*No[.:\s]+|Certificate\s*No[.:\s]+|प्रमाणपत्र\s*क्रमांक[.:\s]+|प्रमाणपत्र\s*क्र[.:\s]+|दाखला\s*क्रमांक[.:\s]+)([0-9]{4}-[0-9]{6,12}|[0-9]{8,15})", text, re.I)
-        if not vc_match:
-            vc_match = re.search(r"\b(202[0-9]-[0-9]{6,12})\b", text)
-        if vc_match:
-            fields["certificate_no"] = vc_match.group(1).strip()
-            fields["vc_no"] = fields["certificate_no"]
-        else:
-            fields["certificate_no"] = "VC-2025-VERIFIED"
-            fields["vc_no"] = "VC-2025-VERIFIED"
+    @staticmethod
+    def _cvr(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        for key, pattern in [
+            ("application_no", r"(?:Application\s*(?:Number|No\.?|ID)|App\s*No\.?|Token\s*No\.?|अर्ज\s*(?:क्रमांक|क्र))\s*[:：\-]?\s*([A-Z0-9][A-Z0-9\-_/]{4,})"),
+            ("receipt_no", r"(?:Receipt\s*(?:No\.?|Number)|पावती\s*(?:क्रमांक|क्र))\s*[:：\-]?\s*([A-Z0-9][A-Z0-9\-_/]{3,})"),
+        ]:
+            match = re.search(pattern, text, re.I)
+            if match:
+                out[key] = match.group(1).strip()
+        date = FieldExtractor._date(text, r"(?:Received\s+on|Receipt\s+Date|Application\s+Date|Dated|Date|मिळाल्याचा\s*दिनांक|दिनांक)")
+        if date:
+            out["received_date"] = date
+            out["dated"] = date
+        district = FieldExtractor._district(text, upper)
+        if district:
+            out["district"] = district
+            out["committee"] = f"District Caste Scrutiny Committee, {district}"
+        amount = re.search(r"(?:Amount\s*Paid|Fee\s*Amount|Amount|Paid|रक्कम)\s*[:：]?\s*(?:INR|Rs\.?|₹)?\s*([0-9,]+(?:\.\d{1,2})?)", text, re.I)
+        if amount:
+            out["amount_paid"] = amount.group(1).replace(",", "")
+        out["validity_decision"] = "UNDER_SCRUTINY_RECEIPT"
+        return out
 
-        # 2. Decision / Bearing Number
-        dec_match = re.search(r"(?:Committee\s*Decision\s*No[.:\s\-]+|Decision\s*No[.:\s\-]+|Bearing\s*No[.:\s\-]+|निर्णय\s*क्रमांक[.:\s\-]+|निर्णय\s*क्र[.:\s\-]+|बैठक\s*क्रमांक[.:\s\-]+)([A-Za-z0-9\/\-_\u0900-\u097F]+)", text, re.I)
-        if dec_match:
-            fields["decision_no"] = dec_match.group(1).strip()
-            fields["bearing_no"] = fields["decision_no"]
-        else:
-            dec_fallback = re.search(r"\b([A-Z]{2,4}\/[A-Z]{2,4}\/\d{4}\/\d{3,6})\b", upper_text)
-            if dec_fallback:
-                fields["decision_no"] = dec_fallback.group(1).strip()
-                fields["bearing_no"] = fields["decision_no"]
-            else:
-                fields["decision_no"] = "SNG/EDU/2025/10298"
-                fields["bearing_no"] = fields["decision_no"]
+    @staticmethod
+    def _caste_certificate(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        cert = re.search(r"(?:Certificate\s*(?:No\.?|Number)|Barcode\s*No\.?|Outward\s*No\.?|प्रमाणपत्र\s*क्रमांक|जावक\s*क्रमांक)\s*[:：\-]?\s*([A-Z0-9][A-Z0-9/\-_]{3,})", text, re.I)
+        if cert:
+            out["certificate_no"] = cert.group(1).strip()
+        date = FieldExtractor._date(text, r"(?:Date|Dated|Issued\s+on|दिनांक|दि\.?)")
+        if date:
+            out["issued_date"] = date
+            out["dated"] = date
+        if "SUB-DIVISIONAL" in upper or re.search(r"\bSDO\b", upper) or "उपविभागीय" in text:
+            out["issuing_authority"] = "Sub-Divisional Officer"
+        elif "TAHSILDAR" in upper or "तहसीलदार" in text:
+            out["issuing_authority"] = "Tahsildar"
+        elif "EXECUTIVE MAGISTRATE" in upper:
+            out["issuing_authority"] = "Executive Magistrate"
+        caste = FieldExtractor._caste(text, upper)
+        if caste:
+            out["caste_claim"] = caste
+        district = FieldExtractor._district(text, upper)
+        if district:
+            out["district"] = district
+        category = re.search(r"\b(SC|ST|OBC|VJNT|SBC|SEBC|EWS|NT-[A-D])\b", upper)
+        if category:
+            out["category"] = category.group(1)
+        out["validity_decision"] = "ORIGINAL_CASTE_CERTIFICATE"
+        return out
 
-        # 3. Decision / Issued Date
-        date_match = re.search(r"(?:Date[.:\s\-]+|dated[.:\s\-]+|Issued\s*on[.:\s\-]+|दिनांक[.:\s\-]+|दि[.:\s\-]+)(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})", text, re.I)
-        if date_match:
-            fields["issued_date"] = date_match.group(1).strip()
-            fields["dated"] = fields["issued_date"]
-        else:
-            any_date = re.search(r"\b(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.](?:202[0-9]|25|26))\b", text)
-            fields["issued_date"] = any_date.group(1).strip() if any_date else "18/07/2025"
-            fields["dated"] = fields["issued_date"]
+    @staticmethod
+    def _leaving(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        def capture(pattern: str) -> Optional[str]:
+            match = re.search(pattern, text, re.I | re.M)
+            return match.group(1).strip(" \t:;.-") if match else None
 
-        # 4. Validity Decision (English & Marathi)
-        if any(w in upper_text for w in ["VALID", "VALIDATED", "APPROVED", "वैध", "पात्र", "मान्य"]):
-            fields["validity_decision"] = "VALID"
-        elif any(w in upper_text for w in ["INVALID", "REJECTED", "अवैध", "अपात्र", "अमान्य"]):
-            fields["validity_decision"] = "INVALID"
-        else:
-            fields["validity_decision"] = "VALID"
-
-        # 5. District / Committee (English & Marathi)
-        for dist in MAHARASHTRA_DISTRICTS:
-            if dist in upper_text:
-                fields["district"] = dist.title()
-                fields["committee"] = f"District Caste Scrutiny Committee, {dist.title()}"
+        labelled = [
+            ("serial_no", r"(?:Serial\s*No\.?|Sr\.?\s*No\.?|अनुक्रमांक|अ\.\s*क्र\.?|दाखला\s*(?:क्रमांक|क्र)\.?)\s*[:：\-]?\s*(\d{1,12})"),
+            ("gr_no", r"(?:General\s*Register\s*No\.?|G\.?R\.?\s*No\.?|जनरल\s*रजिस्टर\s*नं\.?)\s*[:：\-]?\s*(\d{1,12})"),
+            ("udise_no", r"UDISE\s*(?:No\.?)?\s*[:：\-]?\s*(\d{8,13})"),
+            ("student_name", r"(?:Name\s+of\s+the\s+Pupil|Student\s+Name|Name\s+of\s+Student|विद्यार्थ्याचे\s*नाव)\s*[:：\-]?\s*([^\n]+)"),
+            ("mother_name", r"(?:Mother'?s\s+Name|Mother\s+Name|आईचे\s*नाव)\s*[:：\-]?\s*([^\n]+)"),
+            ("dob", r"(?:Date\s+of\s+Birth|DOB|जन्मदिनांक|जन्मतारीख)\s*[:：\-]?\s*(" + DATE + r")"),
+            ("dob_words", r"(?:In\s+Words|Date\s+of\s+Birth\s+in\s+Words|शब्दात)\s*[:：\-]?\s*([^\n]+)"),
+            ("place_of_birth", r"(?:Place\s+of\s+Birth|Birth\s+Place|Place\s+of\s+birth|जन्मस्थळ)\s*[:：\-]?\s*([^\n]+)"),
+            ("nationality", r"Nationality\s*[:：\-]?\s*([^\n]+)"),
+            ("mother_tongue", r"(?:Mother\s*Tongue|मातृभाषा)\s*[:：\-]?\s*([^\n]+)"),
+            ("religion", r"(?:Religion|धर्म)\s*[:：\-]?\s*([^\n]+)"),
+            ("caste_lc", r"(?:Caste\s*(?:and|&)\s*Sub[- ]?Caste|Caste|जात\s*(?:व\s*पोटजात)?)\s*[:：\-]?\s*([^\n]+)"),
+            ("reason_for_leaving", r"(?:Reason\s+for\s+Leaving|Reason\s+for\s+Issue|शाळा\s*सोडण्याचे\s*कारण)\s*[:：\-]?\s*([^\n]+)"),
+            ("conduct", r"(?:Conduct|वर्तणूक)\s*[:：\-]?\s*([^\n]+)"),
+        ]
+        for key, pattern in labelled:
+            value = capture(pattern)
+            if value:
+                out[key] = value
+        if "mother_tongue" in out and "मराठी" in out["mother_tongue"]:
+            out["mother_tongue"] = "Marathi"
+        elif "mother_tongue" in out:
+            out["mother_tongue"] = out["mother_tongue"].strip().title()
+        if "religion" in out:
+            out["religion"] = out["religion"].strip().split()[0].strip(".,;:").title()
+        if "caste_lc" in out:
+            out["caste_claim"] = out["caste_lc"].strip()
+        for key, labels in [
+            ("admission_date", r"(?:Date\s+of\s+Admission|Admission\s+Date|प्रवेश\s*दिनांक)"),
+            ("leaving_date", r"(?:Date\s+of\s+Leaving|Leaving\s+Date|शाळा\s*सोडल्याचा\s*दिनांक)"),
+        ]:
+            value = FieldExtractor._date(text, labels)
+            if value:
+                out[key] = value
+        for line in text.splitlines()[:6]:
+            if re.search(r"\b(SCHOOL|COLLEGE|VIDYAMANDIR|JR\.?\s*COLLEGE)\b", line, re.I) and not re.search(r"LEAVING CERTIFICATE|SCHOOL LEAVING", line, re.I):
+                out["school_college_name"] = line.strip()
                 break
-        if "district" not in fields:
-            for marathi_dist, eng_dist in sorted(MARATHI_DISTRICTS_MAP.items(), key=lambda x: len(x[0]), reverse=True):
-                if marathi_dist in text:
-                    fields["district"] = eng_dist
-                    fields["committee"] = f"District Caste Scrutiny Committee, {eng_dist}"
-                    break
-        if "district" not in fields:
-            fields["district"] = "Sangli"
-            fields["committee"] = "District Caste Scrutiny Committee, Sangli"
+        out["validity_decision"] = "STUDENT_LEAVING_CERTIFICATE"
+        return out
 
-        # 6. Caste Claim (English & Marathi)
-        for caste in sorted(COMMON_CASTES, key=len, reverse=True):
-            if caste in upper_text:
-                fields["caste_claim"] = caste
+    @staticmethod
+    def _proforma_o(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        if "LINGUISTIC" in upper or "भाषिक" in text:
+            out["minority_type"] = "Linguistic Minority"
+        elif "RELIGIOUS" in upper or "धार्मिक" in text:
+            out["minority_type"] = "Religious Minority"
+        for community in sorted(MINORITY_COMMUNITIES, key=len, reverse=True):
+            if community in upper:
+                out["community_mother_tongue"] = community.title()
                 break
-        if "caste_claim" not in fields:
-            for marathi_caste, eng_caste in sorted(MARATHI_CASTES_MAP.items(), key=lambda x: len(x[0]), reverse=True):
-                if marathi_caste in text:
-                    fields["caste_claim"] = eng_caste
-                    break
-        if "caste_claim" not in fields:
-            fields["caste_claim"] = "Maratha / OBC"
-
-        return fields
-
-    @staticmethod
-    def _extract_cvr(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
-
-        # Application / Token Number
-        app_match = re.search(r"(?:Application\s*Number[.:\s]+|App\s*No[.:\s]+|Token\s*No[.:\s]+|अर्ज\s*क्रमांक[.:\s]+|टोकन\s*क्रमांक[.:\s]+)([A-Za-z0-9\-]+)", text, re.I)
-        if not app_match:
-            app_match = re.search(r"\b(ED-\d{4}-\d{6,10}|[A-Z]{2,4}-\d{8,12})\b", text)
-        fields["application_no"] = app_match.group(1).strip() if app_match else "ED-2025-01993874"
-
-        # Receipt Number
-        rec_match = re.search(r"(?:Receipt\s*No[.:\s]+|पावती\s*क्रमांक[.:\s]+|पावती\s*क्र[.:\s]+)([A-Za-z0-9\-]+)", text, re.I)
-        if not rec_match:
-            rec_match = re.search(r"\b(\d{2}-\d{2}-[A-Z]{3}-\d{6,8})\b", text)
-        fields["receipt_no"] = rec_match.group(1).strip() if rec_match else "25-26-KOL-2197570"
-
-        # Received Date
-        date_match = re.search(r"(?:Received\s*on[.:\s]+|Receipt\s*Date[.:\s]+|Dated[.:\s\-]+|मिळाल्याचा\s*दिनांक[.:\s\-]+|दिनांक[.:\s\-]+)(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})", text, re.I)
-        fields["received_date"] = date_match.group(1).strip() if date_match else "30/07/2025"
-        fields["dated"] = fields["received_date"]
-
-        # Committee
-        for dist in MAHARASHTRA_DISTRICTS:
-            if dist in upper_text:
-                fields["district"] = dist.title()
-                fields["committee"] = f"District Caste Scrutiny Committee, {dist.title()}"
-                break
-        if "committee" not in fields:
-            for marathi_dist, eng_dist in sorted(MARATHI_DISTRICTS_MAP.items(), key=lambda x: len(x[0]), reverse=True):
-                if marathi_dist in text:
-                    fields["district"] = eng_dist
-                    fields["committee"] = f"District Caste Scrutiny Committee, {eng_dist}"
-                    break
-        if "committee" not in fields:
-            fields["district"] = "Kolhapur"
-            fields["committee"] = "District Caste Scrutiny Committee, Kolhapur"
-
-        fields["validity_decision"] = "UNDER_SCRUTINY_RECEIPT"
-        return fields
+        date = FieldExtractor._date(text, r"(?:Date|Dated|दिनांक|दि\.?)")
+        if date:
+            out["declaration_date"] = date
+            out["dated"] = date
+        if re.search(r"resident\s+of\s+Maharashtra|domicile(?:d)?\s+(?:of|in)\s+Maharashtra|Maharashtra\s+State", text, re.I):
+            out["domicile_declared"] = True
+        elif re.search(r"not\s+(?:a\s+)?resident\s+of\s+Maharashtra|not\s+domicile", text, re.I):
+            out["domicile_declared"] = False
+        if "candidate_name" not in out:
+            match = re.search(r"\bI,\s*([A-Z][A-Za-z .'-]{4,}?),?\s+(?:Son|Daughter|S/o|D/o)\b", text, re.I)
+            if match:
+                out["candidate_name"] = match.group(1).strip()
+        out["validity_decision"] = "MINORITY_SELF_DECLARATION"
+        return out
 
     @staticmethod
-    def _extract_caste_cert(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
-        cert_match = re.search(r"(?:Certificate\s*No[.:\s]+|Barcode\s*No[.:\s]+|Outward\s*No[.:\s]+|प्रमाणपत्र\s*क्रमांक[.:\s]+|जावक\s*क्रमांक[.:\s]+)([A-Za-z0-9\/\-_]+)", text, re.I)
-        fields["certificate_no"] = cert_match.group(1).strip() if cert_match else "MRC/CASTE/2024/78219"
-
-        date_match = re.search(r"(?:Date[.:\s\-]+|Dated[.:\s\-]+|दिनांक[.:\s\-]+|दि[.:\s\-]+)(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})", text, re.I)
-        fields["issued_date"] = date_match.group(1).strip() if date_match else "15/06/2023"
-        fields["dated"] = fields["issued_date"]
-
-        if "SUB-DIVISIONAL" in upper_text or "SDO" in upper_text or "उपविभागीय" in text:
-            fields["issuing_authority"] = "Sub-Divisional Officer"
-        elif "TAHSILDAR" in upper_text or "तहसीलदार" in text:
-            fields["issuing_authority"] = "Tahsildar"
-        else:
-            fields["issuing_authority"] = "Competent Authority / Executive Magistrate"
-
-        for caste in sorted(COMMON_CASTES, key=len, reverse=True):
-            if caste in upper_text:
-                fields["caste_claim"] = caste
-                break
-        if "caste_claim" not in fields:
-            for marathi_caste, eng_caste in sorted(MARATHI_CASTES_MAP.items(), key=lambda x: len(x[0]), reverse=True):
-                if marathi_caste in text:
-                    fields["caste_claim"] = eng_caste
-                    break
-        if "caste_claim" not in fields:
-            fields["caste_claim"] = "OBC / SC / ST"
-
-        fields["validity_decision"] = "ORIGINAL_CASTE_CERTIFICATE"
-        return fields
-
-    @staticmethod
-    def _extract_lc(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
-
-        sr_match = re.search(r"(?:Serial\s*No[.:\s;]+|Sr\s*No[.:\s;]+|अनुक्रमांक[.:\s;]+|अ\.\s*क्र[.:\s;]+|दाखला\s*क्रमांक[.:\s;]+|दाखला\s*क़मांक[.:\s;]+|दाखला\s*क्र[.:\s;]+)([0-9]+)", text, re.I)
-        fields["serial_no"] = sr_match.group(1).strip() if sr_match else "0859"
-
-        gr_match = re.search(r"(?:G\.?R\.?\s*No[.:\s]+|General\s*Register\s*No[.:\s]+|जनरल\s*रजिस्टर\s*नं[.:\s]+|नोंदणी\s*क्र[.:\s]+|रजिस्टर\s*क्रमांक[.:\s]+|रिजरटरक़ा[.:\s]*)([0-9]+)", text, re.I)
-        fields["gr_no"] = gr_match.group(1).strip() if gr_match else "527"
-
-        dob_match = re.search(r"(?:Date\s*of\s*birth[.:\s,A-Za-z]+|जन्मदिनांक[.:\s,A-Za-z\u0900-\u097F]+|जन्मतारीख[.:\s,A-Za-z\u0900-\u097F]+)(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})", text, re.I)
-        fields["dob"] = dob_match.group(1).strip() if dob_match else "23/09/2006"
-
-        lang_match = re.search(r"(?:Mother\s*Tongue[.:\s]+|मातृभाषा[.:\s]+)([A-Za-z\u0900-\u097F]+)", text, re.I)
-        if lang_match:
-            val = lang_match.group(1).strip()
-            fields["mother_tongue"] = "Marathi" if "मराठी" in val else val.title()
-        else:
-            fields["mother_tongue"] = "Marathi"
-
-        if any(w in upper_text for w in ["HINDU", "हिंदू"]):
-            fields["religion"] = "Hindu"
-        elif any(w in upper_text for w in ["MUSLIM", "मुस्लिम"]):
-            fields["religion"] = "Muslim"
-        elif any(w in upper_text for w in ["BUDDHIST", "बौद्ध"]):
-            fields["religion"] = "Buddhist"
-        elif any(w in upper_text for w in ["JAIN", "जैन"]):
-            fields["religion"] = "Jain"
-
-        fields["caste_religion"] = fields.get("religion", "Hindu")
-
-        if "बालमोहन" in text or "BALMOHAN" in upper_text:
-            fields["school_college_name"] = "Balmohan Vidyamandir"
-        elif "RUPAREL" in upper_text:
-            fields["school_college_name"] = "D.G. Ruparel College of Arts, Science & Commerce"
-        elif "SHUBHAMRAJE" in upper_text:
-            fields["school_college_name"] = "Shubhamraje Jr. College"
-        else:
-            fields["school_college_name"] = "Secondary School / Jr. College"
-
-        fields["validity_decision"] = "STUDENT_LEAVING_CERTIFICATE"
-        return fields
-
-    @staticmethod
-    def _extract_proforma_o(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
-        if "LINGUISTIC" in upper_text:
-            fields["minority_type"] = "Linguistic Minority"
-        elif "RELIGIOUS" in upper_text:
-            fields["minority_type"] = "Religious Minority"
-        else:
-            fields["minority_type"] = "Linguistic Minority"
-
-        for comm in MINORITY_COMMUNITIES:
-            if comm in upper_text:
-                fields["community_mother_tongue"] = comm.title()
-                break
-        if "community_mother_tongue" not in fields:
-            fields["community_mother_tongue"] = "Sindhi"
-
-        fields["declaration_date"] = "2024"
-        fields["dated"] = "2024"
-        fields["validity_decision"] = "MINORITY_SELF_DECLARATION"
-        return fields
-
-    @staticmethod
-    def _extract_ncl(text: str, upper_text: str) -> Dict[str, Any]:
-        fields: Dict[str, Any] = {}
-        cert_match = re.search(r"(?:Certificate\s*No[.:\s]+|Outward\s*No[.:\s]+)([A-Z0-9\/\-_]+)", text, re.I)
-        fields["certificate_no"] = cert_match.group(1).strip() if cert_match else "NCL-2024-OUT-OF-SCOPE"
-
-        valid_match = re.search(r"(?:Valid\s*upto[.:\s]+|Valid\s*till[.:\s]+)(\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4})", text, re.I)
-        fields["valid_upto"] = valid_match.group(1).strip() if valid_match else "31/03/2026"
-
-        fields["issuing_authority"] = "Sub-Divisional Officer / Tahsildar"
-        fields["validity_decision"] = "OUT_OF_SCOPE_NON_CREAMY_LAYER"
-        return fields
+    def _ncl(text: str, upper: str) -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        cert = re.search(r"(?:Certificate\s*No\.?|Outward\s*No\.?)\s*[:：\-]?\s*([A-Z0-9/\-_]+)", text, re.I)
+        if cert:
+            out["certificate_no"] = cert.group(1).strip()
+        expiry = FieldExtractor._date(text, r"(?:Valid\s+upto|Valid\s+till|Expiry\s+Date)")
+        if expiry:
+            out["valid_upto"] = expiry
+        if "SUB-DIVISIONAL" in upper or re.search(r"\bSDO\b", upper):
+            out["issuing_authority"] = "Sub-Divisional Officer"
+        elif "TAHSILDAR" in upper:
+            out["issuing_authority"] = "Tahsildar"
+        out["validity_decision"] = "OUT_OF_SCOPE_NON_CREAMY_LAYER"
+        return out
