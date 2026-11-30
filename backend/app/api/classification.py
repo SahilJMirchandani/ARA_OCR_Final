@@ -143,7 +143,9 @@ def run_classification_pipeline(
         )
         if ocr_result is None:
             raise _PipelineError("ocr", "OCR processing failed")
-        cache_hit = len(stages) > 0  # simplification — OcrCache logs cache hit/miss
+        if not (ocr_result.raw_text or "").strip() and not ocr_result.tokens:
+            raise _PipelineError("ocr", "No readable text was detected. Try a clearer scan or a supported PDF.")
+        cache_hit = len(stages) > 0  # OcrCache logs cache hit/miss
         stages.append(_stage("ocr", "COMPLETED"))
         stages.append(_stage("ocr_cache", "COMPLETED"))
 
@@ -179,11 +181,15 @@ def run_classification_pipeline(
         evidence["hybrid_floor"] = class_output.confidence
         evidence["rule_applied"] = class_output.rule_applied
         evidence["confidence_label"] = class_output.confidence_label
+        cpu_fallback = bool(class_output.rule_applied and class_output.rule_applied.startswith("CPU_RULE_BASED"))
+        evidence["classification_mode"] = "cpu_rule_based" if cpu_fallback else "trained_layout_model"
+        evidence["trained_layout_weights_available"] = not cpu_fallback
+        effective_model_version = "cpu_rule_based_text_v1" if cpu_fallback else settings.CLASSIFIER_MODEL_VERSION
         stages.append(_stage("evidence_generation", "COMPLETED"))
 
         # ── Stage 8.5: Field Extraction ──
         stages.append(_stage("field_extraction", "STARTED"))
-        full_ocr_text = " ".join([t.text for t in ocr_result.tokens]) if ocr_result and ocr_result.tokens else ""
+        full_ocr_text = (ocr_result.raw_text or "").strip() or " ".join([t.text for t in ocr_result.tokens])
         extracted_fields = FieldExtractor.extract_fields(
             predicted_class=class_output.predicted_class,
             full_text=full_ocr_text,
@@ -202,7 +208,7 @@ def run_classification_pipeline(
             confidence=class_output.confidence,
             evidence=evidence,
             extracted_fields=extracted_fields,
-            model_version=settings.CLASSIFIER_MODEL_VERSION,
+            model_version=effective_model_version,
         )
         db.add(classification_record)
 
@@ -253,7 +259,7 @@ def run_classification_pipeline(
             ocr_confidence=ocr_result.overall_confidence,
             evidence=evidence,
             extracted_fields=extracted_fields,
-            model_version=settings.CLASSIFIER_MODEL_VERSION,
+            model_version=effective_model_version,
             pipeline_stages=stages,
         )
 
