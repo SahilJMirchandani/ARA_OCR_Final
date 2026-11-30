@@ -2,6 +2,7 @@ import structlog
 from typing import List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
+from sqlalchemy import or_
 from app.db.database import get_db
 from app.models.candidate import Candidate
 from app.models.document import Document
@@ -15,15 +16,22 @@ router = APIRouter(prefix="/api/candidates", tags=["Candidates"])
 def get_candidates(
     name: Optional[str] = Query(None, description="Search by name"),
     enrollment_number: Optional[str] = Query(None, description="Search by enrollment number"),
+    search: Optional[str] = Query(None, description="Search by candidate name or enrollment number"),
     db: Session = Depends(get_db)
 ):
     query = db.query(Candidate)
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(or_(
+            Candidate.name.ilike(term),
+            Candidate.enrollment_number.ilike(term),
+        ))
     if name:
         query = query.filter(Candidate.name.ilike(f"%{name}%"))
     if enrollment_number:
         query = query.filter(Candidate.enrollment_number.ilike(f"%{enrollment_number}%"))
-    
-    return query.all()
+
+    return query.order_by(Candidate.enrollment_number).all()
 
 @router.get("/{candidate_id}", response_model=CandidateResponse)
 def get_candidate(candidate_id: str, db: Session = Depends(get_db)):
