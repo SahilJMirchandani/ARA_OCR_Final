@@ -1,3 +1,10 @@
+FROM node:20-slim AS frontend-builder
+WORKDIR /app/frontend
+COPY frontend/package*.json ./
+RUN npm install
+COPY frontend/ ./
+RUN npm run build
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
@@ -26,6 +33,7 @@ COPY backend ./backend
 COPY data ./data
 COPY models ./models
 COPY training_report.json ./training_report.json
+COPY --from=frontend-builder /app/frontend/dist ./frontend/dist
 
 WORKDIR /opt/render/project/src/backend
 EXPOSE 10000

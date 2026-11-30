@@ -4,8 +4,9 @@ from pathlib import Path
 os.environ["KMP_DUPLICATE_LIB_OK"] = "TRUE"
 
 import structlog
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import settings
@@ -159,3 +160,21 @@ def get_model_info():
             if not weights_available else None
         ),
     }
+
+
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
+if (FRONTEND_DIST_DIR / "assets").exists():
+    app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST_DIR / "assets")), name="frontend-assets")
+
+
+@app.get("/{full_path:path}", include_in_schema=False)
+async def serve_spa(full_path: str):
+    if full_path.startswith(("api/", "ws/", "static/", "docs", "redoc", "openapi.json")):
+        raise HTTPException(status_code=404, detail="Not found")
+    index_file = FRONTEND_DIST_DIR / "index.html"
+    if not index_file.exists():
+        return {"message": "ARA OCR API running"}
+    candidate_file = (FRONTEND_DIST_DIR / full_path).resolve()
+    if full_path and candidate_file.is_file() and str(candidate_file).startswith(str(FRONTEND_DIST_DIR.resolve())):
+        return FileResponse(str(candidate_file))
+    return FileResponse(str(index_file))
