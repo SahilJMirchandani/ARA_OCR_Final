@@ -99,46 +99,44 @@ def health_check():
 
 @app.get("/api/model-info", tags=["Model"])
 def get_model_info():
-    report_path = Path("training_report.json")
-    if not report_path.exists():
-        report_path = Path(__file__).resolve().parent.parent.parent / "training_report.json"
-
+    """Describe the model actually deployed, separately from offline benchmarks."""
+    root_dir = Path(__file__).resolve().parent.parent.parent
+    report_path = root_dir / "training_report.json"
+    report = {}
     if report_path.exists():
         try:
             with open(report_path, "r", encoding="utf-8") as file:
                 report = json.load(file)
-            return {
-                "status": "success",
-                "architecture": "LayoutLMv3 (Champion Run 4)",
-                "ocr_engine": "PaddleOCR + EasyOCR (GPU)",
-                "best_run_id": report.get("best_run_id", 4),
-                "best_run_name": report.get("best_run_name", "Extended Cosine Schedule (LR 3.5e-5)"),
-                "accuracy": report.get("best_accuracy", 88.27),
-                "weighted_f1": report.get("best_weighted_f1", 87.90),
-                "macro_f1": report.get("best_macro_f1", 67.75),
-                "ood_f1": report.get("ood_f1", 84.71),
-                "composite_score": report.get("best_composite_score", 81.85),
-                "total_dataset_size": report.get("total_dataset_size", 1138),
-                "train_samples": report.get("train_samples", 797),
-                "test_samples": report.get("test_samples", 341),
-                "benchmark_timestamp": report.get("benchmark_timestamp", ""),
-            }
         except Exception as exc:
             logger.warning("failed_to_read_training_report", error=str(exc))
 
+    weights_dir = root_dir / "models" / "layoutxlm"
+    weights_available = (
+        (weights_dir / "model.safetensors").exists()
+        or (weights_dir / "pytorch_model.bin").exists()
+    )
     return {
-        "status": "fallback",
-        "architecture": "LayoutLMv3 (Champion Run 4)",
-        "ocr_engine": "PaddleOCR + EasyOCR (GPU)",
-        "best_run_id": 4,
-        "best_run_name": "Extended Cosine Schedule (LR 3.5e-5)",
-        "accuracy": 88.27,
-        "weighted_f1": 87.90,
-        "macro_f1": 67.75,
-        "ood_f1": 84.71,
-        "composite_score": 81.85,
-        "total_dataset_size": 1138,
-        "train_samples": 797,
-        "test_samples": 341,
-        "benchmark_timestamp": "2026-09-10",
+        "status": "success" if weights_available else "fallback",
+        "architecture": "LayoutLMv3" if weights_available else "CPU rule-based document classification",
+        "classifier_mode": "trained_layoutlm" if weights_available else "cpu_rule_based",
+        "trained_weights_available": weights_available,
+        "ocr_engine": "PaddleOCR + EasyOCR" if weights_available else "Tesseract English + Marathi CPU fallback",
+        "offline_benchmark": {
+            "best_run_id": report.get("best_run_id", 4),
+            "best_run_name": report.get("best_run_name", "Extended Cosine Schedule (LR 3.5e-5)"),
+            "accuracy": report.get("best_accuracy", 88.27),
+            "weighted_f1": report.get("best_weighted_f1", 87.90),
+            "macro_f1": report.get("best_macro_f1", 67.75),
+            "ood_f1": report.get("ood_f1", 84.71),
+            "composite_score": report.get("best_composite_score", 81.85),
+            "total_dataset_size": report.get("total_dataset_size", 1138),
+            "train_samples": report.get("train_samples", 797),
+            "test_samples": report.get("test_samples", 341),
+            "benchmark_timestamp": report.get("benchmark_timestamp", ""),
+        },
+        "notice": (
+            "The trained LayoutLMv3 checkpoint is not included in this free deployment. "
+            "CPU text rules are used instead; extracted fields must be reviewed by an officer."
+            if not weights_available else None
+        ),
     }
