@@ -191,6 +191,37 @@ class OcrService:
             logger.warning("easyocr_fallback_failed", error=str(e))
         return tokens
 
+    def _extract_tesseract_tokens(self, path: str, page_num: int) -> List[OcrToken]:
+        """CPU-only OCR fallback using installed Tesseract English + Marathi data."""
+        tokens: List[OcrToken] = []
+        try:
+            import pytesseract
+            from pytesseract import Output
+            try:
+                data = pytesseract.image_to_data(path, lang="eng+mar", config="--oem 1 --psm 6", output_type=Output.DICT)
+            except Exception as bilingual_error:
+                logger.warning("tesseract_bilingual_failed_trying_english", error=str(bilingual_error))
+                data = pytesseract.image_to_data(path, lang="eng", config="--oem 1 --psm 6", output_type=Output.DICT)
+            for index, raw in enumerate(data.get("text", [])):
+                raw_text = str(raw or "").strip()
+                if not raw_text:
+                    continue
+                try:
+                    confidence = float(data.get("conf", [0])[index])
+                except (TypeError, ValueError, IndexError):
+                    confidence = 0.0
+                if confidence < 0:
+                    continue
+                text_str = LanguageService.normalize_text(raw_text)
+                if not text_str:
+                    continue
+                left, top = float(data["left"][index]), float(data["top"][index])
+                width, height = float(data["width"][index]), float(data["height"][index])
+                tokens.append(OcrToken(text=text_str, confidence=max(0.0, min(1.0, confidence / 100.0)), bbox=[left, top, left + width, top + height], page_number=page_num))
+            logger.info("tesseract_cpu_ocr_completed", page=page_num, tokens=len(tokens))
+        except Exception as error:
+            logger.warning("tesseract_cpu_ocr_unavailable", page=page_num, error=str(error))
+        return tokens
     @staticmethod
     def reconstruct_text_lines(tokens: List[OcrToken]) -> str:
         """
@@ -446,10 +477,15 @@ class OcrService:
                     if self._is_genuine_devanagari_token(m.text) and m not in fused_page_tokens:
                         fused_page_tokens.append(m)
 
-            # ── 4. Guarded Fallback: EasyOCR ONLY if page yielded zero tokens ──
+            # ── 4. Optional EasyOCR fallback ──
             if not fused_page_tokens:
                 logger.info("triggering_easyocr_guarded_fallback", page=page_num)
                 fused_page_tokens = self._extract_easyocr_tokens(path, page_num)
+
+            # ── 5. Lightweight CPU fallback for free hosting ──
+            if not fused_page_tokens:
+                logger.info("triggering_tesseract_cpu_fallback", page=page_num)
+                fused_page_tokens = self._extract_tesseract_tokens(path, page_num)
 
             for t in fused_page_tokens:
                 confidences.append(t.confidence)
@@ -457,9 +493,7 @@ class OcrService:
             tokens.extend(fused_page_tokens)
 
         raw_text = self.reconstruct_text_lines(tokens)
-        overall_conf = (
-            sum(confidences) / len(confidences) if confidences else 0.88
-        )
+        overall_conf = sum(confidences) / len(confidences) if confidences else 0.0
 
         token_texts = [t.text for t in tokens]
         final_language = (
