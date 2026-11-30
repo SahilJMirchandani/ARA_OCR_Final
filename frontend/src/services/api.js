@@ -1,10 +1,8 @@
 import axios from 'axios';
 
-const api = axios.create({
-  baseURL: '/api',
-});
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '');
+const api = axios.create({ baseURL: API_BASE_URL });
 
-// Add a response interceptor to handle errors gracefully
 api.interceptors.response.use(
   (response) => response.data,
   (error) => {
@@ -13,21 +11,19 @@ api.interceptors.response.use(
   }
 );
 
+const absoluteApiUrl = (path) => API_BASE_URL + path;
+
 export const apiService = {
   getDashboardStats: () => api.get('/dashboard/stats'),
-  
   getCandidates: (search = '') => api.get('/candidates', { params: { search } }),
-  getCandidate: (id) => api.get(`/candidates/${id}`),
-  getCandidateDocuments: (candidateId) => api.get(`/candidates/${candidateId}/documents`),
-  
+  getCandidate: (id) => api.get('/candidates/' + id),
+  getCandidateDocuments: (candidateId) => api.get('/candidates/' + candidateId + '/documents'),
   getDocuments: (status = '') => api.get('/documents', { params: { status } }),
-  getDocument: (id) => api.get(`/documents/${id}`),
-  getDocumentStatus: (id) => api.get(`/documents/${id}/status`),
-  getDocumentOcr: (id) => api.get(`/documents/${id}/ocr`),
-  getDocumentClassification: (id) => api.get(`/documents/${id}/classification`),
-  
-  classifyDocument: (id) => api.post(`/documents/${id}/classify`),
-  
+  getDocument: (id) => api.get('/documents/' + id),
+  getDocumentStatus: (id) => api.get('/documents/' + id + '/status'),
+  getDocumentOcr: (id) => api.get('/documents/' + id + '/ocr'),
+  getDocumentClassification: (id) => api.get('/documents/' + id + '/classification'),
+  classifyDocument: (id) => api.post('/documents/' + id + '/classify'),
   uploadDocument: (file, candidateId) => {
     const formData = new FormData();
     formData.append('file', file);
@@ -36,27 +32,49 @@ export const apiService = {
       headers: { 'Content-Type': 'multipart/form-data' },
     });
   },
-  
-  getDocumentImageUrl: (id) => `/api/documents/${id}/image`,
-  getProcessedImageUrl: (id) => `/api/documents/${id}/processed-image`,
-  
+  getDocumentImageUrl: (id) => absoluteApiUrl('/documents/' + id + '/image'),
+  getProcessedImageUrl: (id) => absoluteApiUrl('/documents/' + id + '/processed-image'),
   getReviewDocuments: () => api.get('/documents/review'),
   syncStorage: () => api.post('/documents/sync'),
   resetScrutiny: () => api.post('/documents/reset'),
   getModelInfo: () => api.get('/model-info'),
   checkHealth: () => api.get('/health'),
-  
-  // Institute Scrutiny Hierarchy
+
   getInstitutesSummary: () => api.get('/institutes/summary'),
   getInstituteCandidates: (instituteCode, stream = '') =>
-    api.get(`/institutes/${instituteCode}/candidates`, { params: stream ? { stream } : {} }),
+    api.get('/institutes/' + instituteCode + '/candidates', { params: stream ? { stream } : {} }),
   getInstituteExportCsvUrl: (stream = '', instituteCode = '') => {
     const params = new URLSearchParams();
     if (stream) params.append('stream', stream);
     if (instituteCode) params.append('institute_code', instituteCode);
-    const qs = params.toString();
-    return `/api/institutes/export-csv${qs ? '?' + qs : ''}`;
+    const query = params.toString();
+    return absoluteApiUrl('/institutes/export-csv' + (query ? '?' + query : ''));
   },
+
+  getPhase2ExportCsvUrl: (docType, stream = '', instituteCode = '') => {
+    const params = new URLSearchParams();
+    if (stream) params.append('stream', stream);
+    if (instituteCode) params.append('institute_code', instituteCode);
+    const query = params.toString();
+    return absoluteApiUrl('/phase2/export/csv/' + docType + (query ? '?' + query : ''));
+  },
+  getMasterDossierCsvUrl: (stream = '', instituteCode = '') => {
+    const params = new URLSearchParams();
+    if (stream) params.append('stream', stream);
+    if (instituteCode) params.append('institute_code', instituteCode);
+    const query = params.toString();
+    return absoluteApiUrl('/phase2/export/master-dossier-csv' + (query ? '?' + query : ''));
+  },
+  getCandidateValidation: (candidateId) => api.get('/phase2/candidates/' + candidateId + '/validation'),
+  getValidationSummary: () => api.get('/phase2/validation/summary'),
+  updateDocumentFields: (documentId, fields, markVerified = true, officerNote = null) =>
+    api.patch('/phase2/documents/' + documentId + '/fields', {
+      fields,
+      mark_verified: markVerified,
+      officer_note: officerNote,
+    }),
+  reExtractDocumentFields: (documentId) =>
+    api.post('/phase2/documents/' + documentId + '/re-extract'),
 };
 
 export const queueService = {
@@ -67,36 +85,30 @@ export const queueService = {
       return [];
     }
   },
-  isInQueue: (docId) => {
-    const q = queueService.getQueue();
-    return q.includes(docId);
-  },
+  isInQueue: (docId) => queueService.getQueue().includes(docId),
   addToQueue: (docId) => {
-    const q = queueService.getQueue();
-    if (!q.includes(docId)) {
-      q.push(docId);
-      localStorage.setItem('ara_scrutiny_queue', JSON.stringify(q));
+    const queue = queueService.getQueue();
+    if (!queue.includes(docId)) {
+      queue.push(docId);
+      localStorage.setItem('ara_scrutiny_queue', JSON.stringify(queue));
       window.dispatchEvent(new Event('ara_queue_updated'));
     }
-    return q;
+    return queue;
   },
   addAllToQueue: (docIds) => {
-    const q = queueService.getQueue();
+    const queue = queueService.getQueue();
     docIds.forEach((id) => {
-      if (!q.includes(id)) {
-        q.push(id);
-      }
+      if (!queue.includes(id)) queue.push(id);
     });
-    localStorage.setItem('ara_scrutiny_queue', JSON.stringify(q));
+    localStorage.setItem('ara_scrutiny_queue', JSON.stringify(queue));
     window.dispatchEvent(new Event('ara_queue_updated'));
-    return q;
+    return queue;
   },
   removeFromQueue: (docId) => {
-    let q = queueService.getQueue();
-    q = q.filter((id) => id !== docId);
-    localStorage.setItem('ara_scrutiny_queue', JSON.stringify(q));
+    const queue = queueService.getQueue().filter((id) => id !== docId);
+    localStorage.setItem('ara_scrutiny_queue', JSON.stringify(queue));
     window.dispatchEvent(new Event('ara_queue_updated'));
-    return q;
+    return queue;
   },
   clearQueue: () => {
     localStorage.removeItem('ara_scrutiny_queue');
@@ -106,68 +118,53 @@ export const queueService = {
 };
 
 export const createWebSocketClient = (onMessage) => {
-  const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const primaryUrl = `${protocol}//${window.location.host}/ws/scrutiny`;
-  const directUrl = `${protocol}//${window.location.hostname || 'localhost'}:8000/ws/scrutiny`;
+  const backendUrl = new URL(API_BASE_URL, window.location.origin);
+  backendUrl.protocol = backendUrl.protocol === 'https:' ? 'wss:' : 'ws:';
+  backendUrl.pathname = '/ws/scrutiny';
+  backendUrl.search = '';
+  backendUrl.hash = '';
+  const socketUrl = backendUrl.toString();
 
-  let ws = null;
+  let socket = null;
   let reconnectTimer = null;
   let pingTimer = null;
-  let isClosedExplicitly = false;
-  let useDirect = false;
+  let closedExplicitly = false;
 
   const connect = () => {
     try {
-      const targetUrl = useDirect ? directUrl : primaryUrl;
-      ws = new WebSocket(targetUrl);
-
-      ws.onopen = () => {
-        // Heartbeat ping every 25s
+      socket = new WebSocket(socketUrl);
+      socket.onopen = () => {
         pingTimer = setInterval(() => {
-          if (ws && ws.readyState === WebSocket.OPEN) {
-            ws.send('ping');
-          }
+          if (socket && socket.readyState === WebSocket.OPEN) socket.send('ping');
         }, 25000);
       };
-
-      ws.onmessage = (event) => {
+      socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data.event !== 'pong' && onMessage) {
-            onMessage(data);
-          }
-        } catch (e) {
-          console.debug('WS parse error:', e);
+          if (data.event !== 'pong' && onMessage) onMessage(data);
+        } catch (error) {
+          console.debug('WS parse error:', error);
         }
       };
-
-      ws.onclose = () => {
+      socket.onclose = () => {
         if (pingTimer) clearInterval(pingTimer);
-        if (!isClosedExplicitly) {
-          useDirect = !useDirect;
-          reconnectTimer = setTimeout(connect, 3000);
+        if (!closedExplicitly) reconnectTimer = setTimeout(connect, 3000);
+      };
+      socket.onerror = () => {
+        if (socket) {
+          try { socket.close(); } catch (_) {}
         }
       };
-
-      ws.onerror = () => {
-        if (ws) {
-          try { ws.close(); } catch (_) {}
-        }
-      };
-    } catch (err) {
-      if (!isClosedExplicitly) {
-        useDirect = !useDirect;
-        reconnectTimer = setTimeout(connect, 3000);
-      }
+    } catch (error) {
+      if (!closedExplicitly) reconnectTimer = setTimeout(connect, 3000);
     }
   };
 
   connect();
-
   return () => {
-    isClosedExplicitly = true;
+    closedExplicitly = true;
     if (pingTimer) clearInterval(pingTimer);
     if (reconnectTimer) clearTimeout(reconnectTimer);
-    if (ws) ws.close();
+    if (socket) socket.close();
   };
 };
