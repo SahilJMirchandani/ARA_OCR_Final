@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: ara-ocr-final
+    name: ARA_OCR_Final
     runtime: python
     plan: free
     region: singapore
