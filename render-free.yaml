@@ -11,7 +11,9 @@ services:
         value: "false"
       - key: OCR_MODEL_VERSION
         value: tesseract_eng_mar_v1
-      - key: CORS_ORIGINS
-        value: https://ara-ocr-ui.onrender.com
+      - key: DATA_DIR
+        value: /tmp/ara_ocr_data
       - key: DATABASE_URL
-        value: postgresql://postgres:postgres@localhost:5432/ara_ocr
+        value: sqlite:////tmp/ara_ocr.db
+      - key: CORS_ORIGINS
+        value: https://ara-ocr-final.onrender.com
