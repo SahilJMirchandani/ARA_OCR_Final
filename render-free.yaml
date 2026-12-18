@@ -2,6 +2,7 @@ services:
   - type: web
     name: ARA_OCR_Final
     runtime: docker
+    branch: phase2-render-deploy-clean
     plan: free
     region: singapore
     dockerfilePath: ./Dockerfile
