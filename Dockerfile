@@ -55,6 +55,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libglib2.0-0 libgl1 libgomp1 tesseract-ocr tesseract-ocr-eng tesseract-ocr-mar \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=source /src/backend ./backend
+RUN python -m pip install --no-cache-dir -r ./backend/requirements-render.txt
 COPY --from=source /src/data ./data
 COPY --from=source /src/models ./models
 COPY --from=source /src/training_report.json ./training_report.json
