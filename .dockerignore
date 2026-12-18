@@ -21,3 +21,6 @@ data/processed/
 reports/
 docs/
 unified_training_data/
+
+# Required at build time by the Phase 2 Dockerfile; the archive is not copied to the runtime image.
+!ARA_OCR_Phase2_Final.zip
