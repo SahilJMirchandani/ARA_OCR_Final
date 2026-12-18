@@ -1,26 +1,28 @@
-# Fetch only the Phase 2 application source from the already-versioned project archive.
-# The archive is publicly available in the legacy phase2 branch; only source paths are extracted.
+# Build from the exact Phase 2 archive committed on this clean branch.
+# Extract only application source files; never copy evaluation PDFs or internal notes.
 FROM python:3.11-slim AS source
 WORKDIR /src
 COPY . /src
 RUN python - <<'PY'
-import io
-import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
 
-url = "https://raw.githubusercontent.com/SahilJMirchandani/ARA_OCR_Final/phase2-render-deploy/ARA_OCR_Phase2_Final.zip"
-request = urllib.request.Request(url, headers={"User-Agent": "ARA-OCR-Render-Build"})
-with urllib.request.urlopen(request, timeout=180) as response:
-    archive_bytes = response.read()
+archive_path = Path("/src/ARA_OCR_Phase2_Final.zip")
+if not archive_path.is_file():
+    raise SystemExit("ARA_OCR_Phase2_Final.zip is missing from the build context")
 
-with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+with zipfile.ZipFile(archive_path) as archive:
     root = "ARA_OCR_Final/"
+    extracted = 0
     for item in archive.infolist():
         if item.is_dir() or not item.filename.startswith(root):
             continue
+
         relative = item.filename[len(root):]
         path = PurePosixPath(relative)
+        if not path.parts or ".." in path.parts or path.is_absolute():
+            continue
+
         allowed = (
             (len(path.parts) >= 3 and path.parts[0] == "backend" and path.parts[1] == "app" and path.suffix == ".py")
             or (len(path.parts) >= 3 and path.parts[0] == "frontend" and path.parts[1] == "src")
@@ -28,9 +30,15 @@ with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
         )
         if not allowed:
             continue
+
         target = Path("/src").joinpath(*path.parts)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(archive.read(item))
+        extracted += 1
+
+    if extracted == 0:
+        raise SystemExit("No Phase 2 application files were extracted from the archive")
+    print(f"Extracted {extracted} Phase 2 source files from the committed archive")
 PY
 
 FROM node:20-slim AS frontend-builder
